@@ -1,0 +1,19 @@
+# Synthetic offline test only. This private key is public.
+Nodes:
+  - PanelType: SSpanel
+    ApiConfig:
+      ApiHost: http://127.0.0.1:1
+      ApiKey: demo
+      NodeID: 9
+      NodeType: V2ray
+      EnableVless: true
+      VlessFlow: xtls-rprx-vision
+    ControllerConfig:
+      EnableProxyProtocol: true
+      EnableREALITY: true
+      REALITYConfigs:
+        Dest: example.com:443
+        ServerNames: [example.com]
+        PrivateKey: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY
+        ShortIds: ["abcd"]
+        MinClientVer: 1.8.0

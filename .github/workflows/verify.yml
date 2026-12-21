@@ -1,0 +1,35 @@
+name: Verify Rust node
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: a8866051/xrayr-compat
+          ref: eaa86bb2b1baf272996cb6dcfa62beda716c2dd0
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: reference/compat/go.sum
+      - name: Build official reference client
+        run: |
+          cd reference/compat
+          CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/client" "$GITHUB_WORKSPACE/interop/client.go"
+      - name: Build local test image
+        run: docker build -t rust-node-test .
+      - name: Test mounted configuration, TCP, XUDP, fallback and final report
+        run: |
+          for rate in 0 1; do
+            TEST_BINARY=1 TEST_GET=0 TEST_LIMIT="$rate" timeout 90 "$RUNNER_TEMP/client" "$PWD/interop/container.sh"
+          done

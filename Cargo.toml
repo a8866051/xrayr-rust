@@ -1,0 +1,23 @@
+[package]
+name="xrayr-rs"
+version="0.1.0-alpha.1"
+edition="2024"
+license="MPL-2.0"
+[dependencies]
+signal-hook="0.3"
+rustix={version="1",features=["event"]}
+rustls="0.23"
+rcgen={version="0.14",default-features=false,features=["crypto","ring"]}
+x25519-dalek={version="2",features=["static_secrets"]}
+ring="0.17"
+zeroize="1"
+serde = { version="1",features=["derive"] }
+serde_json="1"
+serde_yaml="0.9"
+uuid="1"
+prost="0.14"
+base64="0.22"
+ureq={version="3",features=["json"]}
+[profile.release]
+strip=true
+lto="thin"
