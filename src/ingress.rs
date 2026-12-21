@@ -75,6 +75,7 @@ pub fn proxy(r: &mut impl Read, peer: SocketAddr) -> io::Result<SocketAddr> {
     }
 }
 pub struct Greeting {
+    pub(crate) random: Option<[u8; 32]>,
     pub peer: SocketAddr,
     pub client: Option<Accepted>,
     pub records: Vec<u8>,
@@ -108,6 +109,7 @@ pub fn inspect(
             if hello.len() >= len {
                 let (client, auth_key) = verify(&hello[..len], &cfg.reality, now).unzip();
                 return Ok(Greeting {
+                    random: hello.get(6..38).and_then(|s| s.try_into().ok()),
                     peer,
                     client,
                     auth_key,

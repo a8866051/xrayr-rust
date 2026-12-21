@@ -65,6 +65,7 @@ impl Meter {
 }
 
 pub struct SessionMeter {
+    pub uid: i64,
     meter: Arc<Meter>,
     ip: IpAddr,
 }
@@ -88,7 +89,11 @@ impl Drop for SessionMeter {
 }
 type Entries = HashMap<Uuid, (Account, Arc<Meter>)>;
 #[derive(Default, Clone)]
-pub struct Directory(Arc<RwLock<Entries>>);
+pub struct Directory(
+    Arc<RwLock<Entries>>,
+    pub crate::rules::Rules,
+    pub(crate) crate::replay::Replay,
+);
 impl Directory {
     pub fn contains(&self, id: &Uuid) -> bool {
         self.0.read().is_ok_and(|map| map.contains_key(id))
@@ -103,6 +108,7 @@ impl Directory {
         *s.live.entry(ip).or_default() += 1;
         s.ips.insert(ip);
         Ok(SessionMeter {
+            uid: a.uid,
             meter: m.clone(),
             ip,
         })

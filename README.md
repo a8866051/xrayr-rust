@@ -1,18 +1,20 @@
-# XrayR Rust 互操作开发版
+# XrayR Rust 单节点服务端
 
-参考 a8866051/xrayr-compat 提交 eaa86bb2b1baf272996cb6dcfa62beda716c2dd0。以 Rust 实现单节点 SSPanel、VLESS、REALITY 和 Vision 的部分功能。Go 仅用于互操作测试。采用 MPL-2.0。
+面向 SSPanel、VLESS TCP、REALITY、xtls-rprx-vision、PROXY protocol 单节点组合。参考 a8866051/xrayr-compat 提交 eaa86bb2b1baf272996cb6dcfa62beda716c2dd0。服务端全部使用 Rust，原 Go 镜像和 Go 客户端仅用于互操作测试。采用 MPL-2.0。
 
-当前处于开发验证阶段。请勿用于生产。默认入口为 /usr/local/bin/XrayR --config /etc/XrayR/config.yml。example.yml 中所有密钥仅供本地测试。PROXY 模式要求可信前置代理。请限制监听端口的来源。配置检查只校验部分字段。
+镜像沿用 /usr/local/bin/XrayR --config /etc/XrayR/config.yml 入口。保留原配置挂载和 host 网络。请保留旧镜像用于回滚。切换时原连接会断开。example.yml 里的密钥公开，仅用于隔离测试。开启 PROXY 时应仅允许可信前置代理连接。请使用可信 HTTPS 面板。
 
-支持用户定时同步、共享限速、在线 IP 与流量上报、TCP、单目标 XUDP、未通过认证的普通 TLS ClientHello 回落和 SIGTERM 最终上报。删除用户后停止接收其新会话。未确认流量仅保存在内存中，响应丢失可能导致重复入账。
+支持旧式及 custom_config 节点端口、定时同步用户和端口、共享限速、规则匹配、在线 IP 和流量上报、Linux 旧版面板心跳、TCP、单目标 XUDP、普通 TLS ClientHello 回落和 SIGTERM 最终上报。删除用户后拒绝新会话。未确认的流量仅保存在内存中，响应丢失可能导致重复入账。重放检查限于进程内最近五分钟、最多 65536 条认证记录。
 
-尚未覆盖完整的 REALITY 目标交互、重放处理、多目标 UDP、规则、端口热更新和全部 XrayR 配置。当前每条连接一个线程，最多同时接收 1024 条连接。仅在回环地址监听时，转发也限制为回环地址。未完成安全审计和性能基准。
+## 兼容范围
 
-## 本地验证
+仅针对上述单节点配置。没有实现所有 XrayR 面板与全部内核功能。REALITY 使用独立的 TLS 实现，目标交互和握手特征与 Go 版本有差异。UDP 每会话仅保存最近一个目标。未实现跨连接 UDP 会话迁移、通用多路复用、用户自定义 DNS、路由、分布式限额、多节点和完整的半关闭策略。部分配置字段会被忽略。每条连接一个线程，最多同时接收 1024 条连接。仅在回环地址监听时，转发也限制为回环地址。尚未进行独立安全审计和生产性能基准。
 
-将参考仓库检出至 XRAYR_COMPAT 指定目录，使用 Rust 1.100.1、Go 1.27.4 和 C 工具链。测试仅使用模拟面板和回环站点。
+## 复现
+
+将参考仓库检出至 XRAYR_COMPAT 指定目录。使用 Rust 1.100.1、Go 1.27.4 和 C 工具链。测试使用模拟面板和回环站点。
 
     cargo test --locked --release
     XRAYR_COMPAT=/path/to/reference sh interop/run.sh
 
-两种指纹都来自同一版 Go 客户端。工作流在 Linux 原生架构上本地构建测试容器，使用 host 网络和只读配置挂载，不发布镜像。
+CI 在 Linux AMD64 与 ARM64 上以 host 网络和只读挂载进行测试。用固定摘要的 Go 镜像完成 HTTPS 请求，停止后复用同一配置文件、面板与端口运行 Rust。两种指纹来自同一版本的原版客户端。CI 不连接生产节点。

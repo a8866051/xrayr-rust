@@ -145,7 +145,10 @@ pub fn serve(
     s.set_nodelay(true)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let hello = ingress::inspect(&mut s, peer, cfg, now)?;
-    let Some(key) = hello.auth_key else {
+    let Some(key) = hello
+        .auth_key
+        .filter(|_| hello.random.is_some_and(|r| ledger.2.accept(r)))
+    else {
         if fixed.is_some() {
             return Err("authentication failed".into());
         }
@@ -236,12 +239,15 @@ pub fn serve(
     let local = fixed.is_some() || cfg.listen.is_loopback();
     let mut dest = match req.target {
         Target::Tcp(host, port) => {
+            ledger.1.check(meter.uid, "tcp", &host, port)?;
             let stream = dial(&host, port, local)?;
             stream.set_nodelay(true)?;
             stream.set_write_timeout(Some(Duration::from_secs(5)))?;
             Endpoint::Tcp(stream)
         }
         Target::Mux => Endpoint::Xudp {
+            rules: ledger.1.clone(),
+            uid: meter.uid,
             pending: Vec::new(),
             route: None,
             local,
@@ -299,6 +305,9 @@ pub fn serve(
                 dest.write_all(&scratch[..n])?;
                 meter.record(n as u64, 0)
             } else {
+                if s.peek(&mut [0])? == 0 {
+                    break;
+                }
                 record(&mut c, &mut s, &mut encrypted_record)?;
                 drain(&mut c, &mut plain, &mut scratch)?
             }

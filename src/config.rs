@@ -17,6 +17,10 @@ pub struct Node {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Api {
+    #[serde(default)]
+    pub rule_list_path: Option<String>,
+    #[serde(default)]
+    pub disable_get_rule: bool,
     pub api_host: String,
     pub api_key: String,
     #[serde(rename = "NodeID")]

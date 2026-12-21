@@ -30,6 +30,18 @@ jobs:
         run: docker build -t rust-node-test .
       - name: Test mounted configuration, TCP, XUDP, fallback and final report
         run: |
+          docker pull ghcr.io/a8866051/xrayr-compat@sha256:a617ff1d81a695f63c707d486a789decc0a9926dcb82de1128b61eb4894a2c90
+          export REQUIRE_HEARTBEAT=1
           for rate in 0 1; do
+            export TEST_BASELINE=""
+            if [ "$rate" = 0 ]; then export TEST_BASELINE="$PWD/interop/baseline.sh"; fi
             TEST_BINARY=1 TEST_GET=0 TEST_LIMIT="$rate" timeout 90 "$RUNNER_TEMP/client" "$PWD/interop/container.sh"
           done
+
+      - name: Save validated image
+        run: docker save rust-node-test | gzip > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.runner }}
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 2

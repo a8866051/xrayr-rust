@@ -8,6 +8,8 @@ pub(crate) enum Endpoint {
     Tcp(TcpStream),
     Xudp {
         pending: Vec<u8>,
+        rules: crate::rules::Rules,
+        uid: i64,
         route: Option<([u8; 2], SocketAddr, UdpSocket)>,
         local: bool,
     },
@@ -15,7 +17,12 @@ pub(crate) enum Endpoint {
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
-fn address(mut bytes: &[u8], local: bool) -> io::Result<SocketAddr> {
+fn address(
+    mut bytes: &[u8],
+    local: bool,
+    rules: &crate::rules::Rules,
+    uid: i64,
+) -> io::Result<SocketAddr> {
     let mut head = [0; 3];
     bytes.read_exact(&mut head)?;
     let port = u16::from_be_bytes([head[0], head[1]]);
@@ -45,6 +52,7 @@ fn address(mut bytes: &[u8], local: bool) -> io::Result<SocketAddr> {
     if !matches!(bytes.len(), 0 | 8) {
         return Err(invalid());
     }
+    rules.check(uid, "udp", &host, port)?;
     (host.as_str(), port)
         .to_socket_addrs()?
         .find(|a| !local || a.ip().is_loopback())
@@ -64,6 +72,8 @@ impl Endpoint {
     pub fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         let Self::Xudp {
             pending,
+            rules,
+            uid,
             route,
             local,
         } = self
@@ -106,7 +116,7 @@ impl Endpoint {
                 if meta[4] != 2 {
                     return Err(invalid());
                 }
-                let peer = address(&meta[5..], *local)?;
+                let peer = address(&meta[5..], *local, rules, *uid)?;
                 if !route
                     .as_ref()
                     .is_some_and(|(sid, a, _)| *a == peer && *sid == id)

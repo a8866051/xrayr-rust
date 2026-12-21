@@ -1,4 +1,10 @@
 # Synthetic offline test only. This private key is public.
+ConnectionConfig:
+  Handshake: 4
+  ConnIdle: 36000
+  UplinkOnly: 20
+  DownlinkOnly: 40
+  BufferSize: 64
 Nodes:
   - PanelType: SSpanel
     ApiConfig:
@@ -6,9 +12,18 @@ Nodes:
       ApiKey: demo
       NodeID: 9
       NodeType: V2ray
+      Timeout: 30
+      DeviceLimit: 0
+      SpeedLimit: 0
+      RuleListPath: /etc/XrayR/rulelist
+      EnableXTLS: true
       EnableVless: true
       VlessFlow: xtls-rprx-vision
     ControllerConfig:
+      SendIP: 0.0.0.0
+      EnableDNS: false
+      DNSType: AsIs
+      EnableFallback: false
       EnableProxyProtocol: true
       EnableREALITY: true
       REALITYConfigs:

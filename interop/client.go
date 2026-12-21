@@ -52,7 +52,9 @@ func main() {
 		}
 		io.WriteString(w, body)
 	})
-	site := httptest.NewTLSServer(handler)
+	site := httptest.NewUnstartedServer(handler)
+	site.EnableHTTP2 = true
+	site.StartTLS()
 	defer site.Close()
 	httpSite := httptest.NewServer(handler)
 	defer httpSite.Close()
@@ -69,23 +71,45 @@ func main() {
 	}
 	enc := base64.RawURLEncoding.EncodeToString
 	id := "d5ce44f4-3262-4819-92b4-daf6a34d77bf"
-	var traffic, online atomic.Bool
+	var traffic, online, rulesSeen, heartbeat atomic.Bool
+	var currentPort atomic.Int64
+	currentPort.Store(int64(nodePort))
+	hot := binary && os.Getenv("TEST_LIMIT") != "1"
+	var upTotal, downTotal atomic.Int64
 	rate := 0
 	if os.Getenv("TEST_LIMIT") == "1" {
 		rate = 8
 	}
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if (r.URL.Path != "/mod_mu/nodes/9/info" && q.Get("node_id") != "9") || q.Get("key") != "demo" || q.Get("muKey") != "demo" {
+		if (r.URL.Path != "/mod_mu/nodes/9/info" && r.URL.Path != "/mod_mu/func/detect_rules" && q.Get("node_id") != "9") || q.Get("key") != "demo" || q.Get("muKey") != "demo" {
 			http.Error(w, "query", 400)
 			return
 		}
 		switch r.URL.Path {
+		case "/mod_mu/func/detect_rules":
+			rulesSeen.Store(true)
+			fmt.Fprint(w, `{"ret":1,"data":[{"id":7,"regex":"^tcp:blocked[.]invalid:"}]}`)
+			return
 		case "/mod_mu/nodes/9/info":
-			fmt.Fprintf(w, `{"ret":1,"data":{"server":"localhost;%d;0;tcp;tls;"}}`, nodePort)
+			if r.Method == "POST" {
+				var info struct{ Load, Uptime string }
+				if json.NewDecoder(r.Body).Decode(&info) != nil || len(strings.Fields(info.Load)) != 3 || info.Uptime == "" {
+					http.Error(w, "bad heartbeat", 400)
+					return
+				}
+				heartbeat.Store(true)
+				fmt.Fprint(w, `{"ret":1}`)
+				return
+			}
+			if binary && !hot {
+				fmt.Fprintf(w, `{"ret":1,"data":{"version":"2021.11.0","custom_config":{"offset_port_node":"%d","network":"tcp"}}}`, currentPort.Load())
+				return
+			}
+			fmt.Fprintf(w, `{"ret":1,"data":{"server":"localhost;%d;0;tcp;tls;"}}`, currentPort.Load())
 			return
 		case "/mod_mu/users":
-			if online.Load() {
+			if !binary && online.Load() {
 				fmt.Fprint(w, `{"ret":1,"data":[]}`)
 			} else {
 				fmt.Fprintf(w, `{"ret":1,"data":[{"uuid":"%s","id":42,"node_iplimit":1,"node_speedlimit":%d}]}`, id, rate)
@@ -105,7 +129,8 @@ func main() {
 			}
 			v := d.Data[0]
 			if strings.HasSuffix(r.URL.Path, "traffic") {
-				traffic.Store(v.U > 0 && v.U >= 6*len(upload) && v.D >= 6*len(body))
+				u, d := upTotal.Add(int64(v.U)), downTotal.Add(int64(v.D))
+				traffic.Store(u > 0 && u >= int64(6*len(upload)) && d >= int64(6*len(body)))
 				fmt.Println("traffic", v.U, v.D)
 			} else {
 				online.Store(v.IP == "192.0.2.1")
@@ -124,6 +149,9 @@ func main() {
 			panic(err)
 		}
 		yaml := strings.NewReplacer("http://127.0.0.1:1", panel.URL, "ControllerConfig:", "ControllerConfig:\n      ListenIP: 127.0.0.1", "example.com:443", site.Listener.Addr().String()).Replace(string(template))
+		if hot {
+			yaml = strings.Replace(yaml, "ControllerConfig:", "ControllerConfig:\n      UpdatePeriodic: 1", 1)
+		}
 		temp, err := os.MkdirTemp("", "node-")
 		if err != nil {
 			panic(err)
@@ -135,6 +163,18 @@ func main() {
 		}
 		child = exec.Command(os.Args[1], "--config", file)
 		reserve.Close()
+		if baseline := os.Getenv("TEST_BASELINE"); baseline != "" {
+			verifyBaseline(baseline, file, nodePort, site, id, enc(key.PublicKey().Bytes()), body)
+			after, err := os.ReadFile(file)
+			if err != nil || string(after) != yaml {
+				panic("config changed")
+			}
+			rulesSeen.Store(false)
+			traffic.Store(false)
+			online.Store(false)
+			upTotal.Store(0)
+			downTotal.Store(0)
+		}
 	}
 	child.Stderr = os.Stderr
 	stdout, e := child.StdoutPipe()
@@ -307,6 +347,51 @@ func main() {
 	close(gate)
 	wg.Wait()
 	if binary {
+		if !rulesSeen.Load() {
+			panic("rules not loaded")
+		}
+		if hot {
+			existing, err := net.Dial("tcp", backend)
+			if err != nil {
+				panic(err)
+			}
+			defer existing.Close()
+			existing.SetDeadline(time.Now().Add(8 * time.Second))
+			fmt.Fprint(existing, "PROXY TCP4 192.0.2.1 127.0.0.1 12345 443\r\n")
+			next, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				panic(err)
+			}
+			newAddr := next.Addr().String()
+			newPort := next.Addr().(*net.TCPAddr).Port
+			next.Close()
+			currentPort.Store(int64(newPort))
+			until := time.Now().Add(3 * time.Second)
+			for {
+				probe, err := net.DialTimeout("tcp", newAddr, 200*time.Millisecond)
+				if err == nil {
+					probe.Close()
+					break
+				}
+				if time.Now().After(until) {
+					panic("port update timeout")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if probe, err := net.DialTimeout("tcp", backend, 200*time.Millisecond); err == nil {
+				probe.Close()
+				panic("old port still accepting")
+			}
+			c := tls.Client(existing, &tls.Config{RootCAs: site.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, ServerName: "example.com"})
+			if err := c.Handshake(); err != nil {
+				panic(err)
+			}
+			c.Close()
+			if os.Getenv("REQUIRE_HEARTBEAT") == "1" && !heartbeat.Load() {
+				panic("missing heartbeat")
+			}
+			fmt.Println("PASS port update with existing connection")
+		}
 		if err := child.Process.Signal(syscall.SIGTERM); err != nil {
 			panic(err)
 		}
@@ -324,4 +409,77 @@ func main() {
 	fmt.Println("rate Mbps", rate, "elapsed", time.Since(start))
 	fmt.Println("PASS PROXY, traffic and device reports")
 	fmt.Println("PASS 6 concurrent responses verified, upload bytes per request", len(upload))
+}
+
+func verifyBaseline(program, file string, port int, site *httptest.Server, id, pub, body string) {
+	old := exec.Command(program, "--config", file)
+	old.Stderr = os.Stderr
+	old.Stdout = os.Stderr
+	if err := old.Start(); err != nil {
+		panic(err)
+	}
+	defer old.Process.Kill()
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	until := time.Now().Add(15 * time.Second)
+	for {
+		c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(until) {
+			panic("baseline not listening")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	edge, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	defer edge.Close()
+	go func() {
+		a, err := edge.Accept()
+		if err != nil {
+			return
+		}
+		defer a.Close()
+		b, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		defer b.Close()
+		fmt.Fprint(b, "PROXY TCP4 192.0.2.1 127.0.0.1 12345 443\r\n")
+		go func() { io.Copy(b, a); b.(*net.TCPConn).CloseWrite() }()
+		io.Copy(a, b)
+	}()
+	cfg := fmt.Sprintf(`{"outbounds":[{"protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":"%s","encryption":"none","flow":"xtls-rprx-vision"},"streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"example.com","fingerprint":"chrome","shortId":"abcd","password":"%s"}}}]}`, edge.Addr().(*net.TCPAddr).Port, id, pub)
+	client, err := core.StartInstance("json", []byte(cfg))
+	if err != nil {
+		panic(err)
+	}
+	defer client.Close()
+	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: site.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, MinVersion: tls.VersionTLS13}, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dest, err := xnet.ParseDestination("tcp:" + addr)
+		if err != nil {
+			return nil, err
+		}
+		return core.Dial(ctx, client, dest)
+	}}
+	h := http.Client{Transport: tr, Timeout: 12 * time.Second}
+	resp, err := h.Get(site.URL)
+	if err != nil {
+		panic(err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(data) != body {
+		panic("baseline body")
+	}
+	if err = old.Process.Signal(syscall.SIGTERM); err != nil {
+		panic(err)
+	}
+	if err = old.Wait(); err != nil {
+		panic(err)
+	}
+	fmt.Println("PASS stable Go baseline HTTPS, reusing unchanged config and port")
 }

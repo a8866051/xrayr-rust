@@ -4,8 +4,9 @@ version="0.1.0-alpha.1"
 edition="2024"
 license="MPL-2.0"
 [dependencies]
+regex="1"
 signal-hook="0.3"
-rustix={version="1",features=["event"]}
+rustix={version="1",features=["event","fs"]}
 rustls="0.23"
 rcgen={version="0.14",default-features=false,features=["crypto","ring"]}
 x25519-dalek={version="2",features=["static_secrets"]}

@@ -33,14 +33,24 @@ impl<'a> PanelSync<'a> {
         report.map(|_| delta)
     }
     pub fn run(&mut self, period: Duration, stop: Receiver<()>) -> Result<()> {
+        self.run_with(period, stop, |_| {})
+    }
+    pub fn run_with(
+        &mut self,
+        period: Duration,
+        stop: Receiver<()>,
+        mut update: impl FnMut(&Client<'_>),
+    ) -> Result<()> {
         if period.is_zero() {
             return Err("zero update interval");
         }
         while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(period) {
+            update(&self.client);
             if let Err(err) = self.tick() {
                 eprintln!("panel sync failed: {err}");
             }
         }
-        self.ledger.flush(&mut self.client)
+        let reports = self.ledger.flush(&mut self.client);
+        reports.and(self.ledger.directory().1.flush(&self.client))
     }
 }

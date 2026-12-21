@@ -25,7 +25,38 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
     let port = Client::new(&node.api_config).port()?;
     let mut panel = PanelSync::start(&node.api_config)?;
     let directory = panel.directory();
-    let listener = TcpListener::bind((ctrl.listen, port)).map_err(|_| "bind failed")?;
+    let local = match node
+        .api_config
+        .rule_list_path
+        .as_deref()
+        .filter(|p| !p.is_empty())
+    {
+        None => String::new(),
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            Err(_) => return Err("cannot read rule list"),
+        },
+    };
+    let rules = directory.1.clone();
+    rules.update(&local, serde_json::json!([]))?;
+    let disabled = node.api_config.disable_get_rule;
+    let refresh = move |client: &Client<'_>| {
+        if !disabled {
+            match client
+                .rules()
+                .and_then(|remote| rules.update(&local, remote))
+            {
+                Ok(()) => {}
+                Err(err) => eprintln!("retaining current rules: {err}"),
+            }
+        }
+        if let Err(err) = rules.flush(client) {
+            eprintln!("rule report: {err}")
+        }
+    };
+    refresh(&Client::new(&node.api_config));
+    let mut listener = TcpListener::bind((ctrl.listen, port)).map_err(|_| "bind failed")?;
     listener
         .set_nonblocking(true)
         .map_err(|_| "nonblocking listener failed")?;
@@ -33,11 +64,44 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
     let (stop, rx) = mpsc::channel();
     let period = Duration::from_secs(ctrl.interval);
     thread::scope(|scope| {
-        let reporter = scope.spawn(move || panel.run(period, rx));
+        let (ports, changes) = mpsc::channel();
+        let reporter = scope.spawn(move || {
+            let mut status = crate::status::Status::default();
+            panel.run_with(period, rx, |client| {
+                if let Ok((next, legacy)) = client.node_info() {
+                    if legacy {
+                        if let Some(body) = status.sample() {
+                            if let Err(err) = client.heartbeat(body) {
+                                eprintln!("heartbeat: {err}")
+                            }
+                        }
+                    }
+                    let _ = ports.send(next);
+                }
+                refresh(client);
+            })
+        });
         println!("{port}");
+        let mut bound = port;
         let mut serial = 0u64;
         let mut status = Ok(());
         while !shutdown.load(Ordering::Acquire) {
+            if let Ok(next) = changes.try_recv() {
+                if next != bound {
+                    match TcpListener::bind((ctrl.listen, next)).and_then(|s| {
+                        s.set_nonblocking(true)?;
+                        Ok(s)
+                    }) {
+                        Ok(new) => {
+                            listener = new;
+                            bound = next;
+                        }
+                        Err(_) => {
+                            eprintln!("unable to bind new node port, keeping current listener")
+                        }
+                    }
+                }
+            }
             let (s, _) = match listener.accept() {
                 Ok(pair) => pair,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {

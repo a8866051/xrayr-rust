@@ -160,6 +160,9 @@ impl<'a> Client<'a> {
         Ok(d)
     }
     pub fn port(&self) -> Result<u16> {
+        self.node_info().map(|(port, _)| port)
+    }
+    pub fn node_info(&self) -> Result<(u16, bool)> {
         let (v, _) = self
             .get::<Value>(&format!("nodes/{}/info", self.a.id))?
             .ok_or("missing node")?;
@@ -168,8 +171,8 @@ impl<'a> Client<'a> {
             .unwrap_or("")
             .split('.')
             .map(|s| s.parse::<u32>().unwrap_or(0));
-        let legacy = self.a.disable_custom_config
-            || (ver.next().unwrap_or(0), ver.next().unwrap_or(0)) < (2021, 11);
+        let version = (ver.next().unwrap_or(0), ver.next().unwrap_or(0));
+        let legacy = self.a.disable_custom_config || version < (2021, 11);
         let p = if legacy {
             v["server"].as_str().and_then(|s| s.split(';').nth(1))
         } else {
@@ -177,6 +180,7 @@ impl<'a> Client<'a> {
         };
         p.and_then(|s| s.parse().ok())
             .filter(|p| *p != 0)
+            .map(|p| (p, version < (2023, 2)))
             .ok_or("invalid node port")
     }
     pub fn rules(&self) -> Result<Value> {
@@ -186,18 +190,25 @@ impl<'a> Client<'a> {
             .0)
     }
     fn post(&self, path: &str, body: Value) -> Result<()> {
+        self.send(&format!("users/{path}"), body, true)
+    }
+    pub fn heartbeat(&self, body: Value) -> Result<()> {
+        self.send(&format!("nodes/{}/info", self.a.id), body, false)
+    }
+    fn send(&self, path: &str, body: Value, user: bool) -> Result<()> {
         let a = self.a;
-        let mut r = self
+        let mut request = self
             .http
             .post(format!(
-                "{}/mod_mu/users/{path}",
+                "{}/mod_mu/{path}",
                 a.api_host.trim_end_matches('/')
             ))
             .query("key", &a.api_key)
-            .query("muKey", &a.api_key)
-            .query("node_id", a.id.to_string())
-            .send_json(body)
-            .map_err(|_| "panel POST failed")?;
+            .query("muKey", &a.api_key);
+        if user {
+            request = request.query("node_id", a.id.to_string());
+        }
+        let mut r = request.send_json(body).map_err(|_| "panel POST failed")?;
         if !r.status().is_success()
             || r.body_mut()
                 .read_json::<Value>()
@@ -207,6 +218,9 @@ impl<'a> Client<'a> {
             return Err("report rejected");
         }
         Ok(())
+    }
+    pub fn detect(&self, rows: &std::collections::HashSet<(i64, i64)>) -> Result<()> {
+        self.post("detectlog",json!({"data":rows.iter().map(|(uid,id)|json!({"user_id":uid,"list_id":id})).collect::<Vec<_>>()}))
     }
     pub fn traffic(&self, rows: &[(i64, u64, u64)]) -> Result<()> {
         self.post("traffic",json!({"data":rows.iter().map(|(id,u,d)|json!({"user_id":id,"u":u,"d":d})).collect::<Vec<_>>()}))
