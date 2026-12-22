@@ -11,4 +11,5 @@ pub mod rules;
 pub mod session;
 mod status;
 pub mod sync;
+mod trojan;
 pub mod wire;

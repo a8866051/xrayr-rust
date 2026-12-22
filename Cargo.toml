@@ -20,6 +20,8 @@ uuid="1"
 prost="0.14"
 base64="0.22"
 ureq={version="3",features=["json"]}
+tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
+sha2 = "0.10.9"
 [profile.release]
 strip=true
 lto="thin"

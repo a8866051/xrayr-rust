@@ -24,10 +24,15 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
     }
     let logger = Client::new(&node.api_config);
     logger.log(format_args!(
-        "XrayR Rust {} VLESS + REALITY + Vision",
-        env!("CARGO_PKG_VERSION")
+        "XrayR Rust {} {}",
+        env!("CARGO_PKG_VERSION"),
+        if node.api_config.node_type == "Trojan" {
+            "Trojan + WS"
+        } else {
+            "VLESS + REALITY + Vision"
+        }
     ));
-    let port = logger.port()?;
+    let (port, _, mut route) = logger.node_info()?;
     let mut panel = PanelSync::start(&node.api_config)?;
     let directory = panel.directory();
     let local = match node
@@ -73,7 +78,7 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
         let reporter = scope.spawn(move || {
             let mut status = crate::status::Status::default();
             panel.run_with(period, rx, |client| {
-                if let Ok((next, legacy)) = client.node_info() {
+                if let Ok((next, legacy, next_route)) = client.node_info() {
                     if legacy {
                         if let Some(body) = status.sample() {
                             if let Err(err) = client.heartbeat(body) {
@@ -81,7 +86,7 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
                             }
                         }
                     }
-                    let _ = ports.send(next);
+                    let _ = ports.send((next, next_route));
                 } else {
                     client.log(format_args!(
                         "Node refresh failed, keeping current listener"
@@ -102,7 +107,7 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
         let mut serial = 0u64;
         let mut status = Ok(());
         while !shutdown.load(Ordering::Acquire) {
-            if let Ok(next) = changes.try_recv() {
+            if let Ok((next, next_route)) = changes.try_recv() {
                 if next != bound {
                     match TcpListener::bind((ctrl.listen, next)).and_then(|s| {
                         s.set_nonblocking(true)?;
@@ -117,6 +122,9 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
                             "Cannot bind port {next}, keeping port {bound}"
                         )),
                     }
+                }
+                if next == bound {
+                    route = next_route;
                 }
             }
             let (s, _) = match listener.accept() {
@@ -151,6 +159,7 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
             let active = sessions.clone();
             let users = directory.clone();
             let n = node.clone();
+            let ws = route.clone();
             if thread::Builder::new()
                 .spawn(move || {
                     struct Guard(u64, Arc<Mutex<HashMap<u64, TcpStream>>>);
@@ -160,7 +169,17 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
                         }
                     }
                     let _guard = Guard(serial, active);
-                    let result = session::serve(s, &n.controller_config, &users, None, limits);
+                    let result = if let Some(route) = ws {
+                        crate::trojan::serve(
+                            s,
+                            route,
+                            &users,
+                            limits,
+                            n.controller_config.listen.is_loopback(),
+                        )
+                    } else {
+                        session::serve(s, &n.controller_config, &users, None, limits)
+                    };
                     if n.controller_config.listen.is_loopback() {
                         eprintln!("session {result:?}");
                     }

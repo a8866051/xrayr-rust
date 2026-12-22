@@ -1,6 +1,10 @@
 # XrayR Rust 单节点服务端
 
-面向 SSPanel、VLESS TCP、REALITY、xtls-rprx-vision、PROXY protocol 单节点组合。参考 a8866051/xrayr-compat 提交 eaa86bb2b1baf272996cb6dcfa62beda716c2dd0。服务端全部使用 Rust，原 Go 镜像和 Go 客户端仅用于互操作测试。采用 MPL-2.0。
+SSPanel 单节点，支持 VLESS TCP + REALITY + xtls-rprx-vision，或 Trojan + WebSocket。Trojan 由 CDN 终止 TLS，回源为明文 WS。仅允许可信 CDN 访问源站端口，并由 CDN 覆盖 X-Forwarded-For，服务端将使用首个地址统计在线设备。仅在可信链路上使用明文回源。
+
+Trojan 使用 NodeType Trojan，EnableVless、EnableREALITY、EnableProxyProtocol、DisableCustomConfig 均为 false，CertMode 为 none。面板 custom_config 提供 offset_port_node、network（ws）、path 和可选 host。用户 uuid 原文作为密码。支持 TCP 和单目标 UDP。容器入口和配置挂载不变。
+
+参考 a8866051/xrayr-compat 提交 eaa86bb2b1baf272996cb6dcfa62beda716c2dd0。服务端全部使用 Rust，原 Go 镜像和 Go 客户端仅用于互操作测试。采用 MPL-2.0。
 
 镜像沿用 /usr/local/bin/XrayR --config /etc/XrayR/config.yml 入口。保留原配置挂载和 host 网络。请保留旧镜像用于回滚。切换时原连接会断开。example.yml 里的密钥公开，仅用于隔离测试。开启 PROXY 时应仅允许可信前置代理连接。请使用可信 HTTPS 面板。
 

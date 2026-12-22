@@ -113,7 +113,7 @@ pub fn loopback(
         crate::config::Connection::default(),
     )
 }
-fn dial(host: &str, port: u16, local: bool) -> io::Result<TcpStream> {
+pub(crate) fn dial(host: &str, port: u16, local: bool) -> io::Result<TcpStream> {
     if port == 0 {
         return Err(io::ErrorKind::InvalidInput.into());
     }

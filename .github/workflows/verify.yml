@@ -26,6 +26,7 @@ jobs:
         run: |
           cd reference/compat
           CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/client" "$GITHUB_WORKSPACE/interop/client.go"
+          CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/trojan" "$GITHUB_WORKSPACE/interop/trojan.go"
       - name: Build local test image
         run: docker build -t rust-node-test .
       - name: Test mounted configuration, TCP, XUDP, fallback and final report
@@ -38,6 +39,8 @@ jobs:
             TEST_BINARY=1 TEST_GET=0 TEST_LIMIT="$rate" timeout 90 "$RUNNER_TEMP/client" "$PWD/interop/container.sh"
           done
 
+      - name: Verify Trojan WS with mounted SSPanel configuration
+        run: timeout 60 "$RUNNER_TEMP/trojan" "$PWD/interop/container.sh"
       - name: Save validated image
         run: docker save rust-node-test | gzip > "$RUNNER_TEMP/image.tar.gz"
       - uses: actions/upload-artifact@v4

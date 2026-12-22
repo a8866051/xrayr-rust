@@ -87,7 +87,11 @@ impl Drop for SessionMeter {
         }
     }
 }
-type Entries = HashMap<Uuid, (Account, Arc<Meter>)>;
+#[derive(Default)]
+struct Entries {
+    users: HashMap<Uuid, (Account, Arc<Meter>)>,
+    trojan: HashMap<[u8; 56], Uuid>,
+}
 #[derive(Default, Clone)]
 pub struct Directory(
     Arc<RwLock<Entries>>,
@@ -96,11 +100,18 @@ pub struct Directory(
 );
 impl Directory {
     pub fn contains(&self, id: &Uuid) -> bool {
-        self.0.read().is_ok_and(|map| map.contains_key(id))
+        self.0.read().is_ok_and(|map| map.users.contains_key(id))
     }
     pub fn admit(&self, id: &Uuid, ip: IpAddr) -> Result<SessionMeter> {
         let map = self.0.read().map_err(|_| "directory unavailable")?;
-        let (a, m) = map.get(id).ok_or("unknown user")?;
+        Self::admit_locked(&map, id, ip)
+    }
+    pub(crate) fn trojan(&self, key: &[u8; 56], ip: IpAddr) -> Result<SessionMeter> {
+        let map = self.0.read().map_err(|_| "directory unavailable")?;
+        Self::admit_locked(&map, map.trojan.get(key).ok_or("unknown user")?, ip)
+    }
+    fn admit_locked(map: &Entries, id: &Uuid, ip: IpAddr) -> Result<SessionMeter> {
+        let (a, m) = map.users.get(id).ok_or("unknown user")?;
         let mut s = m.state.lock().map_err(|_| "meter unavailable")?;
         if a.devices > 0 && s.live.len() >= a.devices as usize && !s.live.contains_key(&ip) {
             return Err("device limit");
@@ -134,6 +145,14 @@ impl Ledger {
         if users.values().any(|a| !ids.insert(a.uid)) {
             return Err("duplicate UID");
         }
+        let mut trojan = HashMap::new();
+        for (id, a) in users {
+            if let Some(key) = a.auth {
+                if trojan.insert(key, *id).is_some() {
+                    return Err("duplicate Trojan password");
+                }
+            }
+        }
         let mut next = HashMap::with_capacity(users.len());
         for (id, a) in users {
             let m = self.by_uid.entry(a.uid).or_default().clone();
@@ -151,7 +170,10 @@ impl Ledger {
             .directory
             .0
             .write()
-            .map_err(|_| "directory unavailable")? = next;
+            .map_err(|_| "directory unavailable")? = Entries {
+            users: next,
+            trojan,
+        };
         Ok(())
     }
     pub fn flush(&mut self, c: &mut Client) -> Result<()> {

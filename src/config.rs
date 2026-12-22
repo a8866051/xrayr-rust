@@ -43,14 +43,21 @@ pub struct Controller {
     pub listen: std::net::IpAddr,
     #[serde(rename = "EnableREALITY")]
     pub enabled: bool,
-    #[serde(rename = "REALITYConfigs")]
+    #[serde(rename = "REALITYConfigs", default)]
     pub reality: Reality,
+    #[serde(rename = "CertConfig")]
+    pub cert: Option<Cert>,
     #[serde(rename = "EnableProxyProtocol", default)]
     pub proxy: bool,
     #[serde(rename = "UpdatePeriodic", default = "default_period")]
     pub interval: u64,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Cert {
+    pub cert_mode: String,
+}
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Reality {
     pub dest: String,
@@ -87,10 +94,11 @@ impl Node {
         let c = &self.controller_config;
         let r = &c.reality;
         if !self.panel_type.eq_ignore_ascii_case("sspanel")
-            || a.node_type != "V2ray"
-            || !a.enable_vless
-            || a.vless_flow != "xtls-rprx-vision"
-            || !c.enabled
+            || (a.node_type != "Trojan"
+                && (a.node_type != "V2ray"
+                    || !a.enable_vless
+                    || a.vless_flow != "xtls-rprx-vision"
+                    || !c.enabled))
         {
             return Err("unsupported profile");
         }
@@ -101,6 +109,19 @@ impl Node {
             || !a.speed_limit.is_finite()
         {
             return Err("invalid panel parameters");
+        }
+        if a.node_type == "Trojan" {
+            if c.enabled
+                || c.proxy
+                || a.enable_vless
+                || a.disable_custom_config
+                || !c.cert.as_ref().is_some_and(|v| v.cert_mode == "none")
+            {
+                return Err(
+                    "Trojan requires CDN WS, CertMode none, custom_config and no PROXY protocol",
+                );
+            }
+            return Ok(());
         }
         if URL_SAFE_NO_PAD.decode(&r.private_key).map(|v| v.len()).ok() != Some(32)
             || r.server_names.is_empty()

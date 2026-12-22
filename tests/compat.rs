@@ -114,6 +114,7 @@ fn limits() {
     assert_eq!(
         snapshot(&a, vec![u], &[(1, 1)].into()).unwrap()[&uuid::Uuid::nil()],
         Account {
+            auth: None,
             uid: 1,
             devices: 1,
             bytes_sec: 500000
@@ -205,6 +206,7 @@ fn concurrent_accounting() {
         &[(
             id,
             Account {
+                auth: None,
                 uid: 4,
                 devices: 1,
                 bytes_sec: 1000,

@@ -14,6 +14,7 @@ pub struct User {
 }
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Account {
+    pub auth: Option<[u8; 56]>,
     pub uid: i64,
     pub devices: i64,
     pub bytes_sec: u64,
@@ -48,12 +49,27 @@ pub fn snapshot(a: &Api, rows: Vec<User>, online: &HashMap<i64, i64>) -> Result<
         if !rate.is_finite() || rate < 0.0 {
             return Err("invalid speed");
         }
-        let id = Uuid::parse_str(&u.uuid).map_err(|_| "invalid uuid")?;
+        let auth = if a.node_type == "Trojan" {
+            if u.uuid.is_empty() {
+                return Err("empty Trojan credential");
+            }
+            use sha2::{Digest, Sha224};
+            let text = format!("{:x}", Sha224::digest(u.uuid.as_bytes()));
+            Some(<[u8; 56]>::try_from(text.as_bytes()).unwrap())
+        } else {
+            None
+        };
+        let id = if auth.is_some() {
+            Uuid::from_u128(u.id as u128)
+        } else {
+            Uuid::parse_str(&u.uuid).map_err(|_| "invalid uuid")?
+        };
         if users
             .insert(
                 id,
                 Account {
                     uid: u.id,
+                    auth,
                     devices: n,
                     bytes_sec: (rate * 1e6 / 8.) as u64,
                 },
@@ -81,13 +97,14 @@ impl<'a> Client<'a> {
     pub(crate) fn log(&self, message: std::fmt::Arguments<'_>) {
         let now = time::OffsetDateTime::now_utc();
         eprintln!(
-            "{:04}/{:02}/{:02} {:02}:{:02}:{:02} UTC [SSPanel] V2ray(ID={}) {}",
+            "{:04}/{:02}/{:02} {:02}:{:02}:{:02} UTC [SSPanel] {}(ID={}) {}",
             now.year(),
             now.month() as u8,
             now.day(),
             now.hour(),
             now.minute(),
             now.second(),
+            self.a.node_type,
             self.a.id,
             message
         );
@@ -155,6 +172,14 @@ impl<'a> Client<'a> {
             return Ok((0, 0));
         };
         let next = snapshot(self.a, rows, &self.online)?;
+        let mut passwords = std::collections::HashSet::new();
+        if next
+            .values()
+            .filter_map(|a| a.auth)
+            .any(|key| !passwords.insert(key))
+        {
+            return Err("duplicate Trojan password");
+        }
         let mut ids = std::collections::HashSet::new();
         if next.values().any(|a| !ids.insert(a.uid)) {
             return Err("duplicate UID");
@@ -180,9 +205,9 @@ impl<'a> Client<'a> {
         Ok(d)
     }
     pub fn port(&self) -> Result<u16> {
-        self.node_info().map(|(port, _)| port)
+        self.node_info().map(|(port, _, _)| port)
     }
-    pub fn node_info(&self) -> Result<(u16, bool)> {
+    pub(crate) fn node_info(&self) -> Result<(u16, bool, Option<crate::trojan::Route>)> {
         let (v, _) = self
             .get::<Value>(&format!("nodes/{}/info", self.a.id))?
             .ok_or("missing node")?;
@@ -193,6 +218,20 @@ impl<'a> Client<'a> {
             .map(|s| s.parse::<u32>().unwrap_or(0));
         let version = (ver.next().unwrap_or(0), ver.next().unwrap_or(0));
         let legacy = self.a.disable_custom_config || version < (2021, 11);
+        if self.a.node_type == "Trojan" {
+            let c = &v["custom_config"];
+            let port = c["offset_port_node"]
+                .as_str()
+                .and_then(|s| s.parse::<u16>().ok())
+                .or_else(|| c["offset_port_node"].as_u64()?.try_into().ok())
+                .filter(|p| *p > 0)
+                .ok_or("invalid Trojan port")?;
+            return Ok((
+                port,
+                version < (2023, 2),
+                Some(crate::trojan::Route::parse(c)?),
+            ));
+        }
         let p = if legacy {
             v["server"].as_str().and_then(|s| s.split(';').nth(1))
         } else {
@@ -200,7 +239,7 @@ impl<'a> Client<'a> {
         };
         p.and_then(|s| s.parse().ok())
             .filter(|p| *p != 0)
-            .map(|p| (p, version < (2023, 2)))
+            .map(|p| (p, version < (2023, 2), None))
             .ok_or("invalid node port")
     }
     pub fn rules(&self) -> Result<Value> {
