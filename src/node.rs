@@ -22,7 +22,12 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
     if ctrl.interval == 0 || limits.handshake == 0 || limits.conn_idle == 0 {
         return Err("zero timeout");
     }
-    let port = Client::new(&node.api_config).port()?;
+    let logger = Client::new(&node.api_config);
+    logger.log(format_args!(
+        "XrayR Rust {} VLESS + REALITY + Vision",
+        env!("CARGO_PKG_VERSION")
+    ));
+    let port = logger.port()?;
     let mut panel = PanelSync::start(&node.api_config)?;
     let directory = panel.directory();
     let local = match node
@@ -72,16 +77,27 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
                     if legacy {
                         if let Some(body) = status.sample() {
                             if let Err(err) = client.heartbeat(body) {
-                                eprintln!("heartbeat: {err}")
+                                client.log(format_args!("Heartbeat failed: {err}"))
                             }
                         }
                     }
                     let _ = ports.send(next);
+                } else {
+                    client.log(format_args!(
+                        "Node refresh failed, keeping current listener"
+                    ));
                 }
                 refresh(client);
             })
         });
         println!("{port}");
+        logger.log(format_args!("Listening on port {port}"));
+        for task in ["node", "user"] {
+            logger.log(format_args!(
+                "Start {task} monitor periodic task ({}s)",
+                period.as_secs()
+            ));
+        }
         let mut bound = port;
         let mut serial = 0u64;
         let mut status = Ok(());
@@ -94,11 +110,12 @@ pub fn run(node: Arc<Node>, limits: Connection, shutdown: Arc<AtomicBool>) -> Re
                     }) {
                         Ok(new) => {
                             listener = new;
+                            logger.log(format_args!("Changed listening port {bound} -> {next}"));
                             bound = next;
                         }
-                        Err(_) => {
-                            eprintln!("unable to bind new node port, keeping current listener")
-                        }
+                        Err(_) => logger.log(format_args!(
+                            "Cannot bind port {next}, keeping port {bound}"
+                        )),
                     }
                 }
             }

@@ -78,6 +78,20 @@ pub struct Client<'a> {
     pub online: HashMap<i64, i64>,
 }
 impl<'a> Client<'a> {
+    pub(crate) fn log(&self, message: std::fmt::Arguments<'_>) {
+        let now = time::OffsetDateTime::now_utc();
+        eprintln!(
+            "{:04}/{:02}/{:02} {:02}:{:02}:{:02} UTC [SSPanel] V2ray(ID={}) {}",
+            now.year(),
+            now.month() as u8,
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second(),
+            self.a.id,
+            message
+        );
+    }
     pub fn new(a: &'a Api) -> Self {
         let http = ureq::Agent::config_builder()
             .max_redirects(0)
@@ -152,6 +166,12 @@ impl<'a> Client<'a> {
         };
         let d = (delta(&self.users, &next), delta(&next, &self.users));
         self.users = next;
+        if d.0 > 0 {
+            self.log(format_args!("Deleted {} users", d.0));
+        }
+        if d.1 > 0 {
+            self.log(format_args!("Added {} new users", d.1));
+        }
         self.online.clear();
         self.tags.remove("users");
         if !tag.is_empty() {
@@ -220,10 +240,14 @@ impl<'a> Client<'a> {
         Ok(())
     }
     pub fn detect(&self, rows: &std::collections::HashSet<(i64, i64)>) -> Result<()> {
-        self.post("detectlog",json!({"data":rows.iter().map(|(uid,id)|json!({"user_id":uid,"list_id":id})).collect::<Vec<_>>()}))
+        self.post("detectlog",json!({"data":rows.iter().map(|(uid,id)|json!({"user_id":uid,"list_id":id})).collect::<Vec<_>>()}))?;
+        self.log(format_args!("Report {} illegal behaviors", rows.len()));
+        Ok(())
     }
     pub fn traffic(&self, rows: &[(i64, u64, u64)]) -> Result<()> {
-        self.post("traffic",json!({"data":rows.iter().map(|(id,u,d)|json!({"user_id":id,"u":u,"d":d})).collect::<Vec<_>>()}))
+        self.post("traffic",json!({"data":rows.iter().map(|(id,u,d)|json!({"user_id":id,"u":u,"d":d})).collect::<Vec<_>>()}))?;
+        self.log(format_args!("Report {} traffic records", rows.len()));
+        Ok(())
     }
     pub fn alive(&mut self, rows: &[(i64, std::net::IpAddr)]) -> Result<()> {
         self.post("aliveip",json!({"data":rows.iter().map(|(id,ip)|json!({"user_id":id,"ip":ip})).collect::<Vec<_>>()}))?;
@@ -231,6 +255,11 @@ impl<'a> Client<'a> {
         for (id, _) in rows {
             *self.online.entry(*id).or_default() += 1
         }
+        self.log(format_args!(
+            "Report {} online users ({} IP records)",
+            self.online.len(),
+            rows.len()
+        ));
         Ok(())
     }
 }

@@ -47,7 +47,7 @@ impl<'a> PanelSync<'a> {
         while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(period) {
             update(&self.client);
             if let Err(err) = self.tick() {
-                eprintln!("panel sync failed: {err}");
+                self.client.log(format_args!("Panel sync failed: {err}"));
             }
         }
         let reports = self.ledger.flush(&mut self.client);

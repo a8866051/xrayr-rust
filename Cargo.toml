@@ -4,6 +4,7 @@ version="0.1.0-alpha.1"
 edition="2024"
 license="MPL-2.0"
 [dependencies]
+time="0.3"
 regex="1"
 signal-hook="0.3"
 rustix={version="1",features=["event","fs"]}
